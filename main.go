@@ -9,7 +9,7 @@ import (
 )
 
 func main() {
-	listener, err := net.Listen("tcp", "1")
+	listener, err := net.Listen("tcp", ":8080")
 	if err != nil {
 		log.Fatalf("error in starting a tcp listener %v", err)
 	}
@@ -30,16 +30,19 @@ func handleConn(conn net.Conn) {
 	defer conn.Close()
 
 	reader := bufio.NewReader(conn)
-	msg, err := reader.ReadString('\n')
-	if err != nil {
-		log.Fatalf("error in reading the incoming message %v", err)
-	}
-
-	ackMsg := strings.ToUpper(strings.TrimSpace(msg))
-	res := fmt.Sprintf("ACK: %s\n", ackMsg)
-
-	_, err = conn.Write([]byte(res))
-	if err != nil {
-		log.Fatalf("error in reading the incoming message %v", err)
+	for {
+		msg, err := reader.ReadString('\n')
+		if err != nil {
+			log.Printf("error in reading the incoming message %v\n", err)
+			break
+		}
+	
+		ackMsg := strings.ToUpper(strings.TrimSpace(msg))
+		res := fmt.Sprintf("ACK: %s\n", ackMsg)
+	
+		_, err = conn.Write([]byte(res))
+		if err != nil {
+			log.Fatalf("error in reading the incoming message %v", err)
+		}
 	}
 }
