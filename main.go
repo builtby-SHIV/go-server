@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +12,7 @@ import (
 	"time"
 )
 
-const connLimit = 50
+const connLimit = 100
 
 func main() {
 	listener, err := net.Listen("tcp", ":8080")
@@ -35,7 +34,8 @@ func main() {
 			sem <- struct{}{}
 			go handleConn(conn, sem)
 		} else {
-			_, err := conn.Write([]byte("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 500ms\r\n"))
+			_, err := conn.Write([]byte("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"))
+			conn.Close()
 			fmt.Printf("-------------------------------------------------------------------------------------------------\n")
 			fmt.Printf("connection rejected\n")
 			fmt.Printf("-------------------------------------------------------------------------------------------------\n")
@@ -53,10 +53,7 @@ func handleConn(conn net.Conn, sem chan struct{}) {
 	}()
 
 	timeout := 500 * time.Millisecond
-	var (
-		headers []string
-		content string
-	)
+
 	reader := bufio.NewReader(conn)
 
 	for {
@@ -74,12 +71,16 @@ func handleConn(conn net.Conn, sem chan struct{}) {
 		if requestData == "" {
 			continue
 		}
-		fmt.Printf("request data:%v\n", requestData)
 
 		header, err := decodeMsg(reader)
+		contentLength := ""
 		for err == nil && header != "" {
-			fmt.Printf("header:%v\n", header)
-			headers = append(headers, header)
+			if strings.HasPrefix(strings.ToLower(header), "content-length:") {
+				fields := strings.Fields(header)
+				if len(fields) > 0 {
+					contentLength = fields[len(fields)-1]
+				}
+			}
 			header, err = decodeMsg(reader)
 		}
 		if err != nil {
@@ -89,22 +90,17 @@ func handleConn(conn net.Conn, sem chan struct{}) {
 			break
 		}
 
+		var content string
 		if strings.Fields(requestData)[0] == "POST" {
-			lastHeader := strings.Fields(headers[len(headers)-1])
-			fmt.Printf("last header:%v\n", lastHeader)
-			contentLength := lastHeader[len(lastHeader)-1]
 			size, err := strconv.Atoi(contentLength)
 			if err != nil {
 				log.Fatal(err)
 			}
-			fmt.Printf("size:%v\n", size)
 			frame := make([]byte, size)
 			if _, err := io.ReadFull(reader, frame[:]); err != nil {
 				log.Printf("error in reading the body %v\n", err)
 			}
 			content = string(frame)
-			ch <- struct{}{}
-			fmt.Printf("content:%v\n", content)
 		}
 
 		ackMsg := strings.ToUpper(strings.TrimSpace(content))
@@ -124,7 +120,11 @@ func isReadTimeout(err error) bool {
 }
 
 func sendReadTimedOut(conn net.Conn) {
-	res := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s", len("read timed out"), "read timed out")
+	res := fmt.Sprintf(
+		"HTTP/1.1 408 Request Timeout\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+		len("read timed out"),
+		"read timed out",
+	)
 	if _, err := conn.Write([]byte(res)); err != nil {
 		log.Printf("error in acking the message: %v", err)
 	}
